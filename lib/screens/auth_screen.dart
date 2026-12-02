@@ -55,11 +55,6 @@ class AuthScreen extends StatefulWidget {
 }
 
 class _AuthScreenState extends State<AuthScreen> {
-  // ── Reviewer demo access (hidden: tap logo 5 times) ──────────────────────
-  int _logoTapCount = 0;
-  DateTime? _firstLogoTap;
-  bool _showReviewerButton = false;
-
   // ── Souscription auth : ferme la bottom sheet avant AuthGate bascule ─────
   late final StreamSubscription<AuthState> _authSub;
 
@@ -82,28 +77,6 @@ class _AuthScreenState extends State<AuthScreen> {
     super.dispose();
   }
 
-  /// Gère les tapotements sur le logo (5 taps en moins de 6 secondes
-  /// → révèle le bouton de démonstration pour les évaluateurs App Store).
-  void _onLogoTap() {
-    final now = DateTime.now();
-    if (_firstLogoTap == null ||
-        now.difference(_firstLogoTap!) > const Duration(seconds: 6)) {
-      _firstLogoTap = now;
-      _logoTapCount = 1;
-    } else {
-      _logoTapCount++;
-    }
-    if (_logoTapCount >= 5 && !_showReviewerButton) {
-      setState(() => _showReviewerButton = true);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Mode Démo activé (App Review)'),
-          duration: Duration(seconds: 2),
-        ),
-      );
-    }
-  }
-
   /// Ouvre la bottom sheet contenant le formulaire de connexion.
   /// Le bouton "Kòmanse" est le point d'entrée de la connexion.
   void _showLoginSheet() {
@@ -111,9 +84,7 @@ class _AuthScreenState extends State<AuthScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _LoginSheet(
-        showReviewerButton: _showReviewerButton,
-      ),
+      builder: (_) => const _LoginSheet(),
     );
   }
 
@@ -210,15 +181,11 @@ class _AuthScreenState extends State<AuthScreen> {
               children: [
                 const SizedBox(height: 36),
 
-                // Logo (tap 5× → démo reviewer)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _onLogoTap,
-                  child: Image.asset(
-                    'assets/kotizz_logo.png',
-                    width: 92,
-                    height: 92,
-                  ),
+                // Logo
+                Image.asset(
+                  'assets/kotizz_logo.png',
+                  width: 92,
+                  height: 92,
                 ),
 
                 const SizedBox(height: 14),
@@ -327,11 +294,7 @@ class _SloganUnderlinePainter extends CustomPainter {
 // Bottom sheet — formulaire complet de connexion
 // ─────────────────────────────────────────────────────────────────────────────
 class _LoginSheet extends StatefulWidget {
-  final bool showReviewerButton;
-
-  const _LoginSheet({
-    required this.showReviewerButton,
-  });
+  const _LoginSheet();
 
   @override
   State<_LoginSheet> createState() => _LoginSheetState();
@@ -345,9 +308,13 @@ class _LoginSheetState extends State<_LoginSheet> {
   bool _magicLinkSent = false;
   String? _errorMsg;
 
-  // ── Reviewer demo access ───────────────────────────────────────────────────
+  // ── Reviewer demo access (actif 15 jours : jusqu'au 17 déc. 2026 inclus) ─
   static const _demoEmail = 'reviewer@kotizz-demo.app';
   static const _demoPassword = 'K0t1zz#Rev!ew2026';
+  static final DateTime _demoExpiresAt = DateTime.utc(2026, 12, 18);
+
+  bool get _isDemoWindowActive =>
+      DateTime.now().toUtc().isBefore(_demoExpiresAt);
 
   bool get _isIOS => defaultTargetPlatform == TargetPlatform.iOS;
 
@@ -430,6 +397,7 @@ class _LoginSheetState extends State<_LoginSheet> {
 
   /// Connexion silencieuse avec le compte de démonstration pour les évaluateurs.
   Future<void> _signInAsReviewer() async {
+    if (!_isDemoWindowActive) return;
     setState(() {
       _loading = true;
       _errorMsg = null;
@@ -911,8 +879,8 @@ class _LoginSheetState extends State<_LoginSheet> {
               ),
             ),
 
-            // ── Bouton démo reviewers (caché, 5 taps sur logo) ───────
-            if (widget.showReviewerButton) ...[
+            // ── Bouton démo reviewers (visible directement pendant 15 jours) ──
+            if (_isDemoWindowActive) ...[
               const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
