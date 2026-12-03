@@ -58,7 +58,10 @@ class PlanService {
 
       // Lance l'achat du premier package disponible de l'offre configurée
       final package = offering.availablePackages.first;
-      final customerInfo = await Purchases.purchasePackage(package);
+      final purchaseResult = await Purchases.purchase(
+        PurchaseParams.package(package),
+      );
+      final customerInfo = purchaseResult.customerInfo;
 
       // Vérifie si l'utilisateur a l'entitlement actif (identifiant RevenueCat : 'Kotizz Pro')
       final isProActive =

@@ -37,7 +37,7 @@ dependencies:
   supabase_flutter:
   share_plus: 
   intl: 
-  purchases_flutter: ^8.0.0
+  purchases_flutter: ^10.19.3
   firebase_core:
   firebase_messaging:
   url_launcher:
