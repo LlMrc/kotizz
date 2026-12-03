@@ -60,9 +60,9 @@ workflows:
         beta_groups:
           - Internal Testers
 
-──────────────────────────────────────────────────────────────────────────────
-ios-validation-vnc — DISABLED (Test & VNC debug workflow)
-──────────────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────────────────
+# ios-validation-vnc — DISABLED (Test & VNC debug workflow)
+# ──────────────────────────────────────────────────────────────────────────────
   ios-validation-vnc:
     name: iOS Test & Build with VNC
     max_build_duration: 120
@@ -115,9 +115,9 @@ ios-validation-vnc — DISABLED (Test & VNC debug workflow)
     artifacts:
       - build/ios/iphonesimulator/*.app
 
-──────────────────────────────────────────────────────────────────────────────
-ios-vnc-testing — DISABLED (iPad Pro 13-inch VNC testing workflow)
-──────────────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────────────────
+# ios-vnc-testing — DISABLED (iPad Pro 13-inch VNC testing workflow)
+# ──────────────────────────────────────────────────────────────────────────────
   ios-vnc-testing:
     name: iPad Pro 13-inch VNC Testing (1 Hour)
     max_build_duration: 70
