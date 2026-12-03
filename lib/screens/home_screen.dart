@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../theme/app_colors.dart';
 import '../l10n/app_localizations.dart';
+import '../utils/format_utils.dart';
 import '../widgets/join_group_dialog.dart';
 import '../widgets/pay_contribution_modal.dart';
 import 'create_sol_screen.dart';
@@ -58,22 +59,20 @@ class _HomeScreenState extends State<HomeScreen> {
       final fullName = (profile?['full_name'] as String?) ??
           user.email?.split('@').first ??
           'Membre';
-      final nameParts = fullName.trim().split(' ');
-      final firstName = nameParts.first;
+      final nameParts = fullName
+          .trim()
+          .split(RegExp(r'\s+'))
+          .where((p) => p.isNotEmpty)
+          .toList();
+      final firstName = nameParts.isNotEmpty ? nameParts.first : 'Membre';
+      final initials = extractInitials(fullName, fallback: 'U');
 
-      String initials = 'U';
-      if (nameParts.length >= 2) {
-        initials = '${nameParts[0][0]}${nameParts[1][0]}'.toUpperCase();
-      } else if (firstName.isNotEmpty) {
-        initials =
-            firstName.substring(0, firstName.length >= 2 ? 2 : 1).toUpperCase();
-      }
-
-      // 2. Groupes de l'utilisateur uniquement (membre ou organisateur)
+      // 2. Groupes de l'utilisateur uniquement (membre actif ou organisateur)
       final groupsResponse = await Supabase.instance.client
           .from('groups')
           .select('*, profiles!organizer_id(full_name), group_members!inner(user_id, turn_order, status, profiles(full_name))')
           .eq('group_members.user_id', user.id)
+          .neq('group_members.status', 'left')
           .order('created_at', ascending: false);
 
       final groupsList = (groupsResponse as List).cast<Map<String, dynamic>>();
@@ -88,19 +87,21 @@ class _HomeScreenState extends State<HomeScreen> {
           .limit(1)
           .maybeSingle();
 
+      final activeGroups = groupsList
+          .where((g) => g['status'] != 'completed' && g['status'] != 'cancelled')
+          .toList();
+      final featuredGroup = activeGroups.isNotEmpty ? activeGroups.first : null;
+
+      // Évite d'additionner des devises différentes (ex. HTG + USD)
+      final String curr = (featuredGroup?['currency'] as String?) ?? 'HTG';
       num totalSavings = 0;
-      String curr = 'HTG';
-      for (final g in groupsList) {
-        if (g['status'] != 'completed') {
+      for (final g in activeGroups) {
+        final gCurr = (g['currency'] as String?) ?? 'HTG';
+        if (gCurr == curr) {
           final amt = g['contribution_amount'];
           if (amt is num) totalSavings += amt;
-          if (g['currency'] != null) curr = g['currency'] as String;
         }
       }
-
-      final activeGroups =
-          groupsList.where((g) => g['status'] != 'completed').toList();
-      final featuredGroup = activeGroups.isNotEmpty ? activeGroups.first : null;
 
       int confirmedContribsCount = 0;
       bool isUserTurn = false;
@@ -282,8 +283,9 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    final activeGroups =
-        _userGroups.where((g) => g['status'] != 'completed').toList();
+    final activeGroups = _userGroups
+        .where((g) => g['status'] != 'completed' && g['status'] != 'cancelled')
+        .toList();
     final completedGroups =
         _userGroups.where((g) => g['status'] == 'completed').toList();
     final featuredGroup = activeGroups.isNotEmpty ? activeGroups.first : null;
@@ -704,25 +706,26 @@ class _WheelCard extends StatelessWidget {
           .delete()
           .eq('group_id', groupId);
 
-      // Notifier les membres
-      final gmList = (group['group_members'] as List?) ?? [];
-      final alerts = gmList
-          .where((m) => m['status'] != 'left' && m['user_id'] != null)
-          .map((m) => {
-                'user_id': m['user_id'],
-                'group_id': groupId,
-                'type': 'system',
-                'title': 'Nouveau cycle démarré ! 🚀',
-                'body': 'L\'organisateur a relancé un cycle pour "$groupName". Le Tour 1 est actif !',
-                'is_read': false,
-              })
-          .toList();
-
-      if (alerts.isNotEmpty) {
-        try {
-          await Supabase.instance.client.from('alerts').insert(alerts);
-        } catch (_) {}
-      }
+      // Récupérer tous les membres actifs du groupe pour les notifier via RPC sécurisée
+      try {
+        final allMembers = await Supabase.instance.client
+            .from('group_members')
+            .select('user_id, status')
+            .eq('group_id', groupId)
+            .neq('status', 'left');
+        for (final m in (allMembers as List)) {
+          final uid = m['user_id'] as String?;
+          if (uid != null) {
+            await sendGroupAlert(
+              userId: uid,
+              groupId: groupId.toString(),
+              type: 'system',
+              title: 'Nouveau cycle démarré ! 🚀',
+              body: 'L\'organisateur a relancé un cycle pour "$groupName". Le Tour 1 est actif !',
+            );
+          }
+        }
+      } catch (_) {}
 
       onRefresh();
 
@@ -1743,24 +1746,45 @@ class _GroupsPreview extends StatelessWidget {
   }
 
   Widget _buildGroupCard(Map<String, dynamic> g, AppLocalizations t) {
+    final status = g['status'] as String?;
+    final isActive = status == 'active';
+    final isDraft = status == 'draft';
+    final isCompleted = status == 'completed';
+
+    final String label = isActive
+        ? t.statusUpToDate
+        : isDraft
+            ? t.statusPending
+            : isCompleted
+                ? 'Terminé'
+                : 'Archivé';
+
+    final Color color = isActive
+        ? AppColors.palm
+        : isDraft
+            ? AppColors.marigold
+            : AppColors.ash;
+
+    final Color bg = isActive
+        ? AppColors.palm.withValues(alpha: 0.15)
+        : isDraft
+            ? AppColors.marigold.withValues(alpha: 0.18)
+            : AppColors.ash.withValues(alpha: 0.15);
+
+    final Color fg = isActive
+        ? AppColors.palm
+        : isDraft
+            ? const Color(0xFFB87A1F)
+            : AppColors.ash;
+
     return _GroupCard(
       name: (g['name'] as String?) ?? 'Sòl',
       meta:
           '${g['max_members'] ?? 5} membres • ${g['contribution_amount']} ${g['currency'] ?? 'HTG'}',
-      label: g['status'] == 'active'
-          ? t.statusUpToDate
-          : (g['status'] == 'draft'
-              ? t.statusPending
-              : t.statusDispute),
-      color: g['status'] == 'active'
-          ? AppColors.palm
-          : AppColors.marigold,
-      bg: g['status'] == 'active'
-          ? AppColors.palm.withValues(alpha: 0.15)
-          : AppColors.marigold.withValues(alpha: 0.18),
-      fg: g['status'] == 'active'
-          ? AppColors.palm
-          : const Color(0xFFB87A1F),
+      label: label,
+      color: color,
+      bg: bg,
+      fg: fg,
     );
   }
 }
@@ -1778,14 +1802,7 @@ class _GroupCard extends StatelessWidget {
     required this.fg,
   });
 
-  String get _initials {
-    if (name.trim().isEmpty) return 'S';
-    final parts = name.trim().split(' ');
-    if (parts.length >= 2) {
-      return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-    }
-    return name.substring(0, name.length >= 2 ? 2 : 1).toUpperCase();
-  }
+  String get _initials => extractInitials(name, fallback: 'S');
 
   @override
   Widget build(BuildContext context) {
@@ -2043,18 +2060,16 @@ class _CycleMembersStatusSection extends StatelessWidget {
             });
       }
 
-      // Si confirmé, notifier le membre
+      // Si confirmé, notifier le membre via RPC sécurisée
       if (chosen == 'confirmed') {
-        try {
-          await Supabase.instance.client.from('alerts').insert({
-            'user_id': memberUserId,
-            'group_id': groupId,
-            'type': 'payment',
-            'title': 'Cotisation confirmée ! 🟢',
-            'body': 'L\'organisateur a confirmé que vous avez payé votre cotisation pour le Tour $currentTurn de "$groupName".',
-            'is_read': false,
-          });
-        } catch (_) {}
+        await sendGroupAlert(
+          userId: memberUserId,
+          groupId: groupId,
+          type: 'payment',
+          title: 'Cotisation confirmée ! 🟢',
+          body: 'L\'organisateur a confirmé que vous avez payé votre cotisation pour le Tour $currentTurn de "$groupName".',
+          dedupeKey: 'payment_confirmed_${groupId}_${memberUserId}_$currentTurn',
+        );
       }
 
       onRefresh();
@@ -2326,15 +2341,8 @@ class _MemberStatusTile extends StatelessWidget {
     this.onViewBeneficiary,
   });
 
-  String get _initials {
-    final name = (member['full_name'] as String?)?.trim() ?? 'M';
-    if (name.isEmpty) return 'M';
-    final parts = name.split(' ');
-    if (parts.length >= 2) {
-      return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-    }
-    return name.substring(0, name.length >= 2 ? 2 : 1).toUpperCase();
-  }
+  String get _initials =>
+      extractInitials(member['full_name'] as String?, fallback: 'M');
 
   @override
   Widget build(BuildContext context) {

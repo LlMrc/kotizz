@@ -5,7 +5,8 @@ import '../theme/app_colors.dart';
 import '../l10n/app_localizations.dart';
 
 class AlertsScreen extends StatefulWidget {
-  const AlertsScreen({super.key});
+  final VoidCallback? onUnreadChanged;
+  const AlertsScreen({super.key, this.onUnreadChanged});
 
   @override
   State<AlertsScreen> createState() => _AlertsScreenState();
@@ -162,6 +163,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
                             .eq('user_id', uid);
                       } catch (_) {}
                     }
+                    widget.onUnreadChanged?.call();
                   },
                   icon: const Icon(Icons.done_all_rounded, size: 16, color: AppColors.palm),
                   label: Text(
@@ -230,9 +232,24 @@ class _AlertsScreenState extends State<AlertsScreen> {
               for (final alert in filteredAlerts) ...[
                 _AlertCard(
                   alert: alert,
-                  onTap: () {
-                    setState(() => alert.isUnread = false);
-                    _showAlertDetailSheet(context, alert);
+                  onTap: () async {
+                    if (alert.isUnread) {
+                      setState(() => alert.isUnread = false);
+                      final uid = Supabase.instance.client.auth.currentUser?.id;
+                      if (uid != null) {
+                        try {
+                          await Supabase.instance.client
+                              .from('alerts')
+                              .update({'is_read': true})
+                              .eq('id', alert.id)
+                              .eq('user_id', uid);
+                        } catch (_) {}
+                      }
+                      widget.onUnreadChanged?.call();
+                    }
+                    if (context.mounted) {
+                      _showAlertDetailSheet(context, alert);
+                    }
                   },
                 ),
                 const SizedBox(height: 12),
@@ -334,7 +351,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
                   ),
                 ),
                 child: Text(
-                  'Voir la tontine',
+                  AppLocalizations.of(context)!.close,
                   style: GoogleFonts.ibmPlexSans(fontWeight: FontWeight.w600),
                 ),
               ),

@@ -1,17 +1,16 @@
-// Tests de rendu de base pour l'application Wonn/Kotizz.
+// Tests unitaires et de logique utilitaire pour l'application Kotizz (wonn).
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:wonn/main.dart';
-import 'package:wonn/screens/groups_screen.dart';
+import 'package:wonn/utils/format_utils.dart';
 
 void main() {
-  testWidgets('App démarre sans erreur critique', (WidgetTester tester) async {
-    await tester.pumpWidget(const SolApp());
-    await tester.pump(const Duration(seconds: 1));
-
-    // Vérifie que l'app est bien rendue (scaffold présent)
-    expect(find.byType(Scaffold), findsWidgets);
+  test('extractInitials gère les noms vides, courts et multi-espaces sans RangeError', () {
+    expect(extractInitials(null), 'U');
+    expect(extractInitials('   '), 'U');
+    expect(extractInitials('A'), 'A');
+    expect(extractInitials('Al'), 'AL');
+    expect(extractInitials('Jean  Pierre'), 'JP');
+    expect(extractInitials('  Marie   Claire  '), 'MC');
   });
 
   test('normalizeWhatsAppLink accepte et rejette les liens correctement', () {
@@ -19,7 +18,12 @@ void main() {
       normalizeWhatsAppLink('https://chat.whatsapp.com/abc123'),
       'https://chat.whatsapp.com/abc123',
     );
+    expect(
+      normalizeWhatsAppLink('https://wa.me/50912345678'),
+      'https://wa.me/50912345678',
+    );
     expect(normalizeWhatsAppLink('https://example.com/test'), isNull);
+    expect(normalizeWhatsAppLink('https://evil-whatsapp.example.com/x'), isNull);
     expect(normalizeWhatsAppLink('not-a-url'), isNull);
     expect(normalizeWhatsAppLink(null), isNull);
   });

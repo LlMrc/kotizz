@@ -9,11 +9,13 @@ const double kRailBreakpoint = 720;
 class ResponsiveShell extends StatefulWidget {
   final List<Widget> screens;
   final VoidCallback onCreateSol;
+  final int unreadAlertsCount;
 
   const ResponsiveShell({
     super.key,
     required this.screens,
     required this.onCreateSol,
+    this.unreadAlertsCount = 0,
   });
 
   @override
@@ -22,6 +24,27 @@ class ResponsiveShell extends StatefulWidget {
 
 class _ResponsiveShellState extends State<ResponsiveShell> {
   int _index = 0;
+
+  Widget _buildNavIcon(int index, IconData icon) {
+    if (index == 2 && widget.unreadAlertsCount > 0) {
+      final badgeLabel = widget.unreadAlertsCount > 99
+          ? '99+'
+          : '${widget.unreadAlertsCount}';
+      return Badge(
+        label: Text(
+          badgeLabel,
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            color: AppColors.white,
+          ),
+        ),
+        backgroundColor: AppColors.coral,
+        child: Icon(icon),
+      );
+    }
+    return Icon(icon);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -66,11 +89,11 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
                   unselectedIconTheme: IconThemeData(color: AppColors.ash),
                   unselectedLabelTextStyle: TextStyle(color: AppColors.ash),
                   destinations: [
-                    for (final d in destinations)
+                    for (int i = 0; i < destinations.length; i++)
                       NavigationRailDestination(
-                        icon: Icon(d.icon),
-                        selectedIcon: Icon(d.icon),
-                        label: Text(d.label),
+                        icon: _buildNavIcon(i, destinations[i].icon),
+                        selectedIcon: _buildNavIcon(i, destinations[i].icon),
+                        label: Text(destinations[i].label),
                       ),
                   ],
                 ),
@@ -106,13 +129,7 @@ class _ResponsiveShellState extends State<ResponsiveShell> {
             items: [
               for (int i = 0; i < destinations.length; i++)
                 BottomNavigationBarItem(
-                  icon: i == 2
-                      ? Badge(
-                          label: const Text('3', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppColors.white)),
-                          backgroundColor: AppColors.coral,
-                          child: Icon(destinations[i].icon),
-                        )
-                      : Icon(destinations[i].icon),
+                  icon: _buildNavIcon(i, destinations[i].icon),
                   label: destinations[i].label,
                 ),
             ],

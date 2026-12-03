@@ -65,8 +65,11 @@ class PlanService {
           customerInfo.entitlements.active.containsKey('Kotizz Pro');
 
       if (isProActive) {
-        // Mise à jour locale (le webhook s'en chargera aussi côté serveur)
-        await _db.from('profiles').update({'plan': 'pro'}).eq('id', _uid!);
+        // Le webhook RevenueCat met à jour profiles.plan côté serveur via service_role.
+        // On tente tout de même un sync best-effort si la policy l'autorise encore.
+        try {
+          await _db.from('profiles').update({'plan': 'pro'}).eq('id', _uid!);
+        } catch (_) {}
         return true;
       }
 
@@ -86,7 +89,9 @@ class PlanService {
       final isProActive =
           customerInfo.entitlements.active.containsKey('Kotizz Pro');
       if (isProActive) {
-        await _db.from('profiles').update({'plan': 'pro'}).eq('id', _uid!);
+        try {
+          await _db.from('profiles').update({'plan': 'pro'}).eq('id', _uid!);
+        } catch (_) {}
         return true;
       }
       return false;

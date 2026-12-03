@@ -196,7 +196,7 @@ class AppLocalizationsHt extends AppLocalizations {
   String get wheelSectionLabel => 'Wonn kotizasyon an';
 
   @override
-  String get yourTurn => 'Ton tour';
+  String get yourTurn => 'Tou pa w';
 
   @override
   String confirmedCount(int confirmed, int total) {

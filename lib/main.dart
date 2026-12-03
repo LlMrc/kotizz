@@ -191,6 +191,9 @@ class _RootShell extends StatefulWidget {
 }
 
 class _RootShellState extends State<_RootShell> {
+  int _unreadAlertsCount = 0;
+  RealtimeChannel? _alertsChannel;
+
   @override
   void initState() {
     super.initState();
@@ -198,15 +201,60 @@ class _RootShellState extends State<_RootShell> {
       NotificationService.setupForegroundListener(context);
       NotificationService.syncFcmToken();
     });
+    _refreshUnreadAlertsCount();
+    _subscribeAlerts();
+  }
+
+  @override
+  void dispose() {
+    if (_alertsChannel != null) {
+      Supabase.instance.client.removeChannel(_alertsChannel!);
+    }
+    super.dispose();
+  }
+
+  void _subscribeAlerts() {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null) return;
+    _alertsChannel = Supabase.instance.client
+        .channel('mobile-alerts:$uid')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'alerts',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: uid,
+          ),
+          callback: (_) => _refreshUnreadAlertsCount(),
+        )
+        .subscribe();
+  }
+
+  Future<void> _refreshUnreadAlertsCount() async {
+    try {
+      final uid = Supabase.instance.client.auth.currentUser?.id;
+      if (uid == null) return;
+      final res = await Supabase.instance.client
+          .from('alerts')
+          .select('id')
+          .eq('user_id', uid)
+          .eq('is_read', false);
+      if (mounted) {
+        setState(() => _unreadAlertsCount = (res as List).length);
+      }
+    } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context) {
     return ResponsiveShell(
+      unreadAlertsCount: _unreadAlertsCount,
       screens: [
         const HomeScreen(),
         const GroupsScreen(),
-        const AlertsScreen(),
+        AlertsScreen(onUnreadChanged: _refreshUnreadAlertsCount),
         ProfileScreen(
           currentLanguage: widget.language,
           onLanguageChanged: widget.onLanguageChanged,

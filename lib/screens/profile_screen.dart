@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../theme/app_colors.dart';
 import '../l10n/app_localizations.dart';
 import '../services/plan_service.dart';
+import '../utils/format_utils.dart';
 
 enum AppLanguage { english, french, creole }
 
@@ -42,8 +43,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String _fullName = '';
   String _email = '';
   String _phone = '';
+  String _payoutMethod = '';
+  String _payoutDetails = '';
   int _trustScore = 50;
   int _completedCycles = 0;
+  int _disputesCount = 0;
   bool _phoneVerified = false;
   bool _planLoading = true;
 
@@ -60,7 +64,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       
       final data = await Supabase.instance.client
           .from('profiles')
-          .select('full_name, phone, plan, plan_expires_at, trust_score, completed_cycles, phone_verified, disputes_count, push_enabled')
+          .select('full_name, phone, payout_method, payout_details, plan, plan_expires_at, trust_score, completed_cycles, phone_verified, disputes_count, push_enabled')
           .eq('id', user.id)
           .maybeSingle();
 
@@ -69,9 +73,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
           _email = user.email ?? '';
           _phone = (data?['phone'] as String?) ?? user.phone ?? '';
           _fullName = (data?['full_name'] as String?) ?? user.email?.split('@').first ?? 'Membre';
+          _payoutMethod = (data?['payout_method'] as String?) ?? '';
+          _payoutDetails = (data?['payout_details'] as String?) ?? '';
           _plan = (data?['plan'] as String?) ?? 'free';
           _trustScore = (data?['trust_score'] as int?) ?? 50;
           _completedCycles = (data?['completed_cycles'] as int?) ?? 0;
+          _disputesCount = (data?['disputes_count'] as int?) ?? 0;
           _phoneVerified = (data?['phone_verified'] as bool?) ?? false;
           _pushNotifications = (data?['push_enabled'] as bool?) ?? true;
           _planLoading = false;
@@ -79,6 +86,139 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
     } catch (_) {
       if (mounted) setState(() => _planLoading = false);
+    }
+  }
+
+  Future<void> _showEditProfileSheet() async {
+    final nameCtrl = TextEditingController(text: _fullName);
+    final phoneCtrl = TextEditingController(text: _phone);
+    final methodCtrl = TextEditingController(text: _payoutMethod);
+    final detailsCtrl = TextEditingController(text: _payoutDetails);
+    bool saving = false;
+
+    try {
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppColors.paper,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModalState) => Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              20,
+              20,
+              MediaQuery.viewInsetsOf(ctx).bottom + 28,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Modifier mes coordonnées',
+                    style: GoogleFonts.bricolageGrotesque(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nom complet',
+                      filled: true,
+                      fillColor: AppColors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Téléphone / MonCash',
+                      filled: true,
+                      fillColor: AppColors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: methodCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Moyen de réception (MonCash, Natcash, Banque)',
+                      filled: true,
+                      fillColor: AppColors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: detailsCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Numéro de compte / Détails de paiement',
+                      filled: true,
+                      fillColor: AppColors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              setModalState(() => saving = true);
+                              try {
+                                final uid = Supabase.instance.client.auth.currentUser?.id;
+                                if (uid != null) {
+                                  await Supabase.instance.client
+                                      .from('profiles')
+                                      .update({
+                                        'full_name': nameCtrl.text.trim(),
+                                        'phone': phoneCtrl.text.trim(),
+                                        'payout_method': methodCtrl.text.trim(),
+                                        'payout_details': detailsCtrl.text.trim(),
+                                      })
+                                      .eq('id', uid);
+                                }
+                                if (ctx.mounted) Navigator.of(ctx).pop();
+                                await _loadProfile();
+                              } catch (e) {
+                                setModalState(() => saving = false);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Erreur : $e'),
+                                      backgroundColor: AppColors.coral,
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.ink,
+                        foregroundColor: AppColors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Text(saving ? 'Enregistrement...' : 'Enregistrer'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    } finally {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      methodCtrl.dispose();
+      detailsCtrl.dispose();
     }
   }
 
@@ -235,6 +375,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               fullName: _fullName,
               email: _email,
               phone: _phone,
+              onEdit: _showEditProfileSheet,
             ),
             const SizedBox(height: 20),
 
@@ -271,11 +412,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: _StatCard(
-                    value: '0',
+                    value: '$_disputesCount',
                     unit: '',
                     label: t.profileDisputes,
-                    color: AppColors.ash,
-                    badge: '🛡️ Clean',
+                    color: _disputesCount > 0 ? AppColors.coral : AppColors.ash,
+                    badge: _disputesCount > 0 ? '⚠️ $_disputesCount' : '🛡️ Clean',
                   ),
                 ),
               ],
@@ -305,8 +446,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _VerificationRow(
               icon: Icons.account_balance_wallet_rounded,
               title: t.bankAccount,
-              subtitle: _phone.isNotEmpty ? 'MonCash: $_phone' : 'Non configuré',
-              done: _phone.isNotEmpty,
+              subtitle: _payoutDetails.isNotEmpty
+                  ? '${_payoutMethod.isNotEmpty ? '$_payoutMethod: ' : ''}$_payoutDetails'
+                  : (_phone.isNotEmpty ? 'MonCash: $_phone' : 'Non configuré'),
+              done: _payoutDetails.isNotEmpty || _phone.isNotEmpty,
             ),
             const SizedBox(height: 24),
 
@@ -498,21 +641,16 @@ class _UserHeaderCard extends StatelessWidget {
   final String fullName;
   final String email;
   final String phone;
+  final VoidCallback? onEdit;
 
   const _UserHeaderCard({
     required this.fullName,
     required this.email,
     required this.phone,
+    this.onEdit,
   });
 
-  String get _initials {
-    if (fullName.trim().isEmpty) return 'U';
-    final parts = fullName.trim().split(' ');
-    if (parts.length >= 2) {
-      return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-    }
-    return fullName.substring(0, fullName.length >= 2 ? 2 : 1).toUpperCase();
-  }
+  String get _initials => extractInitials(fullName, fallback: 'U');
 
   @override
   Widget build(BuildContext context) {
@@ -618,6 +756,12 @@ class _UserHeaderCard extends StatelessWidget {
               ],
             ),
           ),
+          if (onEdit != null)
+            IconButton(
+              onPressed: onEdit,
+              tooltip: 'Modifier',
+              icon: const Icon(Icons.edit_rounded, color: AppColors.marigold, size: 20),
+            ),
         ],
       ),
     );
@@ -761,19 +905,25 @@ class _VerificationRow extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
-              color: AppColors.palm.withValues(alpha: 0.12),
+              color: done
+                  ? AppColors.palm.withValues(alpha: 0.12)
+                  : AppColors.paper,
               borderRadius: BorderRadius.circular(999),
             ),
             child: Row(
               children: [
-                const Icon(Icons.check_circle_rounded, size: 14, color: AppColors.palm),
+                Icon(
+                  done ? Icons.check_circle_rounded : Icons.schedule_rounded,
+                  size: 14,
+                  color: done ? AppColors.palm : AppColors.ash,
+                ),
                 const SizedBox(width: 4),
                 Text(
-                  'Vérifié',
+                  done ? 'Vérifié' : 'En attente',
                   style: GoogleFonts.ibmPlexMono(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    color: AppColors.palm,
+                    color: done ? AppColors.palm : AppColors.ash,
                   ),
                 ),
               ],

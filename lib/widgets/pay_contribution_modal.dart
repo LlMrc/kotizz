@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_colors.dart';
+import '../utils/format_utils.dart';
 
 class PayContributionModal extends StatefulWidget {
   final Map<String, dynamic> group;
@@ -53,14 +54,7 @@ class _PayContributionModalState extends State<PayContributionModal> {
     _hasPaid = widget.hasPaid;
   }
 
-  String _getInitials(String name) {
-    if (name.trim().isEmpty) return 'B';
-    final parts = name.trim().split(' ');
-    if (parts.length >= 2) {
-      return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-    }
-    return name.substring(0, name.length >= 2 ? 2 : 1).toUpperCase();
-  }
+  String _getInitials(String name) => extractInitials(name, fallback: 'B');
 
   Future<void> _callPhone(String phone) async {
     final cleaned = phone.replaceAll(RegExp(r'\s+'), '');
@@ -126,47 +120,46 @@ class _PayContributionModalState extends State<PayContributionModal> {
           .maybeSingle();
 
       if (existing != null) {
-        await Supabase.instance.client
-            .from('contributions')
-            .update({
-              'payment_status': initialStatus,
-              'paid_at': DateTime.now().toIso8601String(),
-              'amount': amount,
-              'currency': currency,
-            })
-            .eq('id', existing['id']);
+        final existingStatus = existing['payment_status'] as String?;
+        if (existingStatus != 'confirmed' && existingStatus != 'late') {
+          await Supabase.instance.client
+              .from('contributions')
+              .update({
+                'payment_status': initialStatus,
+                'paid_at': DateTime.now().toIso8601String(),
+                'amount': amount > 0 ? amount : 1.0,
+                'currency': currency,
+              })
+              .eq('id', existing['id']);
+        }
       } else {
         await Supabase.instance.client.from('contributions').insert({
           'group_id': groupId,
           'user_id': user.id,
           'turn_number': currentTurn,
-          'amount': amount,
+          'amount': amount > 0 ? amount : 1.0,
           'currency': currency,
           'payment_status': initialStatus,
           'paid_at': DateTime.now().toIso8601String(),
         });
       }
 
-      // Notifier l'organisateur et le bénéficiaire
+      // Notifier l'organisateur et le bénéficiaire via RPC sécurisée
       final organizerId = widget.group['organizer_id'] as String?;
       final beneficiaryUserId = widget.beneficiary?['user_id'] as String?;
       final recipients = <String>{};
       if (organizerId != null && organizerId != user.id) recipients.add(organizerId);
       if (beneficiaryUserId != null && beneficiaryUserId != user.id) recipients.add(beneficiaryUserId);
 
-      if (recipients.isNotEmpty) {
-        final alerts = recipients.map((rId) => {
-          'user_id': rId,
-          'group_id': groupId,
-          'type': 'payment',
-          'title': 'Paiement de cotisation déclaré 💳',
-          'body': 'Un membre a déclaré avoir payé sa cotisation pour le Tour $currentTurn de "$groupName". En attente de votre confirmation.',
-          'is_read': false,
-        }).toList();
-
-        try {
-          await Supabase.instance.client.from('alerts').insert(alerts);
-        } catch (_) {}
+      for (final rId in recipients) {
+        await sendGroupAlert(
+          userId: rId,
+          groupId: groupId,
+          type: 'payment',
+          title: 'Paiement de cotisation déclaré 💳',
+          body: 'Un membre a déclaré avoir payé sa cotisation pour le Tour $currentTurn de "$groupName". En attente de votre confirmation.',
+          dedupeKey: 'payment_declared_${groupId}_${user.id}_${currentTurn}_$rId',
+        );
       }
 
       if (mounted) {

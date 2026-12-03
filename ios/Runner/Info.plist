@@ -34,6 +34,7 @@
 			<string>Kotizz</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>kotizz</string>
 				<string>Kotizz</string>
 			</array>
 		</dict>

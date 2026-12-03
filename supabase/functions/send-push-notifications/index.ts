@@ -26,6 +26,7 @@ interface RequestBody {
 
 interface UnpaidMember {
   user_id: string;
+  group_id?: string | null;
   fcm_token: string | null;
   full_name: string;
   group_name: string;
@@ -150,18 +151,25 @@ serve(async (req: Request) => {
         return jsonResponse({ sent: 0, message: "No unpaid members found" });
       }
 
-      // Insérer aussi dans la table alerts pour l'historique in-app
+      // Insérer dans la table alerts avec déduplication stricte (évite les doublons quotidiens)
+      const now = new Date();
+      const yearMonth = `${now.getUTCFullYear()}_${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
       const alertsToInsert = (members as UnpaidMember[])
         .filter((m) => m.user_id)
         .map((m) => ({
           user_id: m.user_id,
-          type: "payment",
+          group_id: m.group_id ?? null,
+          type: "reminder",
           title: "⏰ Rappel de cotisation",
           body: `Votre cotisation de ${m.contribution_amount} ${m.currency} pour "${m.group_name}" (Tour ${m.current_turn}) est due dans ${m.days_until_turn ?? 3} jours.`,
           is_read: false,
+          dedupe_key: `fcm_reminder_${m.group_id ?? m.group_name}_${m.user_id}_T${m.current_turn}_${yearMonth}`,
         }));
       if (alertsToInsert.length > 0) {
-        await supabase.from("alerts").insert(alertsToInsert).throwOnError();
+        await supabase
+          .from("alerts")
+          .upsert(alertsToInsert, { onConflict: "dedupe_key", ignoreDuplicates: true })
+          .throwOnError();
       }
 
       const results = await sendBatchFcmV1(
@@ -202,18 +210,25 @@ serve(async (req: Request) => {
         return jsonResponse({ sent: 0, message: "No late unpaid members" });
       }
 
-      // Insérer dans la table alerts pour l'historique in-app
+      // Insérer dans la table alerts avec déduplication stricte (évite les doublons quotidiens)
+      const now = new Date();
+      const yearMonth = `${now.getUTCFullYear()}_${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
       const alertsToInsert = (members as UnpaidMember[])
         .filter((m) => m.user_id)
         .map((m) => ({
           user_id: m.user_id,
+          group_id: m.group_id ?? null,
           type: "payment",
           title: "⏳ Cotisation non confirmée",
           body: `Votre cotisation de ${m.contribution_amount} ${m.currency} pour "${m.group_name}" (Tour ${m.current_turn}) n'a pas encore été confirmée par l'organisateur.`,
           is_read: false,
+          dedupe_key: `fcm_late_${m.group_id ?? m.group_name}_${m.user_id}_T${m.current_turn}_${yearMonth}`,
         }));
       if (alertsToInsert.length > 0) {
-        await supabase.from("alerts").insert(alertsToInsert).throwOnError();
+        await supabase
+          .from("alerts")
+          .upsert(alertsToInsert, { onConflict: "dedupe_key", ignoreDuplicates: true })
+          .throwOnError();
       }
 
       const results = await sendBatchFcmV1(

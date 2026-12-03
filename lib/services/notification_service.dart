@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -14,6 +15,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 /// Service centralisé de gestion des Push Notifications (Firebase / FCM).
 class NotificationService {
   static final FirebaseMessaging _messaging = FirebaseMessaging.instance;
+  static StreamSubscription<RemoteMessage>? _foregroundSub;
 
   /// Initialise Firebase et configure les écouteurs de notifications.
   static Future<void> initialize() async {
@@ -106,7 +108,9 @@ class NotificationService {
     // la règle use_build_context_synchronously.
     final messenger = ScaffoldMessenger.of(context);
 
-    FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+    // Annule un éventuel écouteur précédent (évite les doublons après reconnexion)
+    _foregroundSub?.cancel();
+    _foregroundSub = FirebaseMessaging.onMessage.listen((RemoteMessage message) {
       final notification = message.notification;
       if (notification == null) return;
 

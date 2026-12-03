@@ -14,6 +14,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../theme/app_colors.dart';
 import '../l10n/app_localizations.dart';
 import '../services/plan_service.dart';
+import '../utils/format_utils.dart';
 
 class CreateSolScreen extends StatefulWidget {
   const CreateSolScreen({super.key});
@@ -96,7 +97,7 @@ class _CreateSolScreenState extends State<CreateSolScreen> {
 
       // --- L'utilisateur qui crée le groupe devient automatiquement
       // --- l'organisateur : aucun champ à remplir pour ça.
-      final whatsappLink = _whatsappCtrl.text.trim();
+      final whatsappLink = normalizeWhatsAppLink(_whatsappCtrl.text);
       final maxMembers = int.tryParse(_membersCtrl.text.trim()) ?? 5;
       final inviteCode = _generateInviteCode();
       final description = _descCtrl.text.trim();
@@ -112,10 +113,10 @@ class _CreateSolScreenState extends State<CreateSolScreen> {
             'frequency': _frequency,
             'order_type': 'random',
             'start_date': DateFormat('yyyy-MM-dd').format(_startDate),
-            'status': 'draft',
+            'status': 'active',
             'max_members': maxMembers,
             'invite_code': inviteCode,
-            if (whatsappLink.isNotEmpty) 'whatsapp_link': whatsappLink,
+            if (whatsappLink != null) 'whatsapp_link': whatsappLink,
           })
           .select()
           .single();
@@ -656,8 +657,8 @@ https://apps.apple.com/app/id6795205027
               ),
               validator: (v) {
                 if (v == null || v.trim().isEmpty) return null; // optionnel
-                if (!v.trim().startsWith('http')) {
-                  return 'Le lien doit commencer par https://';
+                if (normalizeWhatsAppLink(v) == null) {
+                  return 'Entrez un lien WhatsApp valide (https://chat.whatsapp.com/...)';
                 }
                 return null;
               },

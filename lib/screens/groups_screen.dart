@@ -7,20 +7,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_colors.dart';
 import '../l10n/app_localizations.dart';
+import '../utils/format_utils.dart';
 import '../widgets/join_group_dialog.dart';
 import 'create_sol_screen.dart';
 
-String? normalizeWhatsAppLink(String? rawLink) {
-  final trimmed = rawLink?.trim();
-  if (trimmed == null || trimmed.isEmpty) return null;
-
-  final uri = Uri.tryParse(trimmed);
-  if (uri == null) return null;
-  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
-  if (!uri.host.toLowerCase().contains('whatsapp')) return null;
-
-  return uri.toString();
-}
+export '../utils/format_utils.dart' show normalizeWhatsAppLink;
 
 Future<void> openWhatsAppLink(String? rawLink) async {
   final normalized = normalizeWhatsAppLink(rawLink);
@@ -61,13 +52,44 @@ class _GroupsScreenState extends State<GroupsScreen> {
       final userId = user.id;
       final response = await Supabase.instance.client
           .from('groups')
-          .select('*, profiles!organizer_id(full_name), group_members!inner(user_id, turn_order, profiles(full_name))')
+          .select('*, profiles!organizer_id(full_name), group_members!inner(user_id, turn_order, status, profiles(full_name))')
           .eq('group_members.user_id', userId)
+          .neq('group_members.status', 'left')
           .order('created_at', ascending: false);
 
-      final loaded = (response as List).map((map) {
+      final rawGroups = (response as List).cast<Map<String, dynamic>>();
+      final groupIds = rawGroups
+          .map((g) => g['id']?.toString())
+          .whereType<String>()
+          .toList();
+
+      // Charger tous les membres actifs de chaque groupe (au-delà du filtre !inner sur userId)
+      final Map<String, List<String>> membersByGroupId = {};
+      if (groupIds.isNotEmpty) {
+        try {
+          final allMembersResp = await Supabase.instance.client
+              .from('group_members')
+              .select('group_id, status, turn_order, profiles:user_id(full_name)')
+              .inFilter('group_id', groupIds)
+              .neq('status', 'left')
+              .order('turn_order', ascending: true);
+
+          for (final gm in (allMembersResp as List)) {
+            final gId = gm['group_id']?.toString();
+            if (gId == null) continue;
+            final prof = gm['profiles'] as Map<String, dynamic>?;
+            final fullName = (prof?['full_name'] as String?)?.trim();
+            membersByGroupId
+                .putIfAbsent(gId, () => [])
+                .add((fullName != null && fullName.isNotEmpty) ? fullName : 'Membre');
+          }
+        } catch (_) {}
+      }
+
+      final loaded = rawGroups.map((map) {
         final isDraft = map['status'] == 'draft';
         final isCompleted = map['status'] == 'completed';
+        final isCancelled = map['status'] == 'cancelled';
         final organizerName =
             map['profiles'] != null && map['profiles']['full_name'] != null
             ? map['profiles']['full_name'] as String
@@ -79,16 +101,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
         final amountNum = double.tryParse(map['contribution_amount'].toString()) ?? 0.0;
         final totalPotStr = '${(amountNum * maxMembers).toStringAsFixed(0)} ${map['currency'] ?? 'HTG'}';
 
-        List<String> memberNames = [organizerName];
-        if (map['group_members'] != null && (map['group_members'] as List).isNotEmpty) {
-          final gmList = (map['group_members'] as List);
-          memberNames = gmList.map((gm) {
-            if (gm['profiles'] != null && gm['profiles']['full_name'] != null) {
-              return gm['profiles']['full_name'] as String;
-            }
-            return 'Membre';
-          }).toList();
-        }
+        final memberNames =
+            membersByGroupId[map['id'].toString()] ?? [organizerName];
 
         return _GroupData(
           id: map['id'].toString(),
@@ -109,9 +123,9 @@ class _GroupsScreenState extends State<GroupsScreen> {
           nextTurnDate: map['start_date'] as String? ?? 'À venir',
           status: isDraft
               ? _GroupStatus.dueSoon
-              : (isCompleted ? _GroupStatus.completed : _GroupStatus.upToDate),
+              : ((isCompleted || isCancelled) ? _GroupStatus.completed : _GroupStatus.upToDate),
           members: memberNames,
-          isActive: !isCompleted,
+          isActive: !isCompleted && !isCancelled,
           color: isDraft ? AppColors.marigold : AppColors.palm,
           whatsappLink: map['whatsapp_link'] as String?,
           inviteCode: inviteCode,
@@ -549,7 +563,7 @@ class _GroupCardItem extends StatelessWidget {
                   ),
                   alignment: Alignment.center,
                   child: Text(
-                    group.name.substring(0, 2).toUpperCase(),
+                    extractInitials(group.name, fallback: 'SO'),
                     style: GoogleFonts.bricolageGrotesque(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
@@ -823,7 +837,7 @@ class _MemberAvatarsStack extends StatelessWidget {
                 ),
                 alignment: Alignment.center,
                 child: Text(
-                  members[i].substring(0, 1),
+                  extractInitials(members[i], fallback: 'M').substring(0, 1),
                   style: GoogleFonts.bricolageGrotesque(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -900,8 +914,8 @@ class _GroupDetailSheetState extends State<_GroupDetailSheet> {
 
   Future<void> _loadGroupMembers() async {
     try {
-      // 1. S'assurer qu'un code d'invitation existe
-      if (_currentInviteCode == null || _currentInviteCode!.isEmpty) {
+      // 1. S'assurer qu'un code d'invitation existe (organisateur uniquement)
+      if (_isOrganizer && (_currentInviteCode == null || _currentInviteCode!.isEmpty)) {
         final newCode = _generateInviteCode();
         await Supabase.instance.client
             .from('groups')
@@ -1068,22 +1082,19 @@ class _GroupDetailSheetState extends State<_GroupDetailSheet> {
 
       // ── Notification → membre : confirmation / retard ──
       if (chosen == 'confirmed' || chosen == 'late') {
-        try {
-          final emoji = chosen == 'confirmed' ? '✅' : '🟡';
-          final statusLabel =
-              chosen == 'confirmed' ? 'confirmée' : 'enregistrée comme tardive';
-          await Supabase.instance.client.from('alerts').insert({
-            'user_id': memberUserId,
-            'group_id': widget.group.id,
-            'type': 'payment',
-            'title': '$emoji Cotisation $statusLabel',
-            'body':
-                'L\'organisateur a $statusLabel votre cotisation de '
-                '${widget.group.contributionAmount} ${widget.group.currency} '
-                'pour "${widget.group.name}" (Tour $_currentTurn).',
-            'is_read': false,
-          });
-        } catch (_) {}
+        final emoji = chosen == 'confirmed' ? '✅' : '🟡';
+        final statusLabel =
+            chosen == 'confirmed' ? 'confirmée' : 'enregistrée comme tardive';
+        await sendGroupAlert(
+          userId: memberUserId,
+          groupId: widget.group.id,
+          type: 'payment',
+          title: '$emoji Cotisation $statusLabel',
+          body:
+              'L\'organisateur a $statusLabel votre cotisation de '
+              '${widget.group.contributionAmount} ${widget.group.currency} '
+              'pour "${widget.group.name}" (Tour $_currentTurn).',
+        );
       }
 
       await _loadGroupMembers();
@@ -1557,15 +1568,23 @@ class _GroupDetailSheetState extends State<_GroupDetailSheet> {
 
     try {
       // ── 3. Enregistrer le payout du tour en cours ──
-      // Trouver le bénéficiaire du tour courant (index = _currentTurn - 1)
-      final beneficiaryIndex = _currentTurn - 1;
-      if (beneficiaryIndex >= 0 && beneficiaryIndex < activeMembers.length) {
-        final beneficiary = activeMembers[beneficiaryIndex];
-        final beneficiaryUserId = beneficiary['user_id'] as String?;
+      // Trouver le bénéficiaire du tour courant par turn_order (évite le décalage si un membre a été retiré)
+      Map<String, dynamic>? currentBeneficiary;
+      for (final m in activeMembers) {
+        if ((m['turn_order'] as int?) == _currentTurn) {
+          currentBeneficiary = m;
+          break;
+        }
+      }
+      if (currentBeneficiary == null && activeMembers.isNotEmpty) {
+        final fallbackIdx = (_currentTurn - 1).clamp(0, activeMembers.length - 1);
+        currentBeneficiary = activeMembers[fallbackIdx];
+      }
+      if (currentBeneficiary != null) {
+        final beneficiaryUserId = currentBeneficiary['user_id'] as String?;
         if (beneficiaryUserId != null) {
           final amountNum = double.tryParse(widget.group.contributionAmount) ?? 0.0;
           final totalPayout = amountNum * activeMembers.length;
-          // Upsert du payout pour éviter les doublons si on repasse
           await Supabase.instance.client
               .from('payouts')
               .upsert({
@@ -1588,22 +1607,18 @@ class _GroupDetailSheetState extends State<_GroupDetailSheet> {
             .update({'status': 'completed'})
             .eq('id', widget.group.id);
 
-        // Envoyer une alerte de clôture à tous les membres
-        try {
-          final alertsToInsert = activeMembers.map((m) {
-            return {
-              'user_id': m['user_id'],
-              'group_id': widget.group.id,
-              'type': 'system',
-              'title': 'Sòl terminée avec succès ! 🏆',
-              'body': 'Félicitations ! La rotation complète de "${widget.group.name}" est achevée.',
-              'is_read': false,
-            };
-          }).toList();
-          if (alertsToInsert.isNotEmpty) {
-            await Supabase.instance.client.from('alerts').insert(alertsToInsert);
-          }
-        } catch (_) {}
+        // Envoyer une alerte de clôture à tous les membres via RPC sécurisée
+        for (final m in activeMembers) {
+          final uid = m['user_id'] as String?;
+          if (uid == null) continue;
+          await sendGroupAlert(
+            userId: uid,
+            groupId: widget.group.id,
+            type: 'system',
+            title: 'Sòl terminée avec succès ! 🏆',
+            body: 'Félicitations ! La rotation complète de "${widget.group.name}" est achevée.',
+          );
+        }
       } else {
         await Supabase.instance.client
             .from('groups')
@@ -1614,54 +1629,51 @@ class _GroupDetailSheetState extends State<_GroupDetailSheet> {
             .eq('id', widget.group.id);
 
         // ── Notifications Tour suivant ──
-        try {
-          final amountNum = double.tryParse(widget.group.contributionAmount) ?? 0.0;
-          final totalPayout = amountNum * activeMembers.length;
+        final amountNum = double.tryParse(widget.group.contributionAmount) ?? 0.0;
+        final totalPayout = amountNum * activeMembers.length;
 
-          // Bénéficiaire du nouveau tour (index = nextTurn - 1)
-          final nextBeneficiaryIndex = nextTurn - 1;
-          String? nextBeneficiaryId;
-          String nextBeneficiaryName = 'le prochain membre';
-          if (nextBeneficiaryIndex < activeMembers.length) {
-            final bm = activeMembers[nextBeneficiaryIndex];
-            nextBeneficiaryId = bm['user_id'] as String?;
-            final bp = bm['profiles'] as Map<String, dynamic>?;
-            nextBeneficiaryName = bp?['full_name'] as String? ?? nextBeneficiaryName;
+        // Bénéficiaire du nouveau tour identifié par turn_order == nextTurn
+        Map<String, dynamic>? nextBeneficiaryMember;
+        for (final m in activeMembers) {
+          if ((m['turn_order'] as int?) == nextTurn) {
+            nextBeneficiaryMember = m;
+            break;
           }
+        }
+        String? nextBeneficiaryId = nextBeneficiaryMember?['user_id'] as String?;
+        final bp = nextBeneficiaryMember?['profiles'] as Map<String, dynamic>?;
+        final nextBeneficiaryName = (bp?['full_name'] as String?) ?? 'le prochain membre';
 
-          // 1. Notification privée au bénéficiaire du nouveau tour
-          if (nextBeneficiaryId != null) {
-            await Supabase.instance.client.from('alerts').insert({
-              'user_id': nextBeneficiaryId,
-              'group_id': widget.group.id,
-              'type': 'payment',
-              'title': '🎉 C\'est votre tour !',
-              'body':
-                  'Félicitations ! Vous êtes le bénéficiaire du Tour $nextTurn '
-                  'pour "${widget.group.name}". '
-                  '${totalPayout.toStringAsFixed(0)} ${widget.group.currency} vous sont dus.',
-              'is_read': false,
-            });
-          }
+        // 1. Notification privée au bénéficiaire du nouveau tour
+        if (nextBeneficiaryId != null) {
+          await sendGroupAlert(
+            userId: nextBeneficiaryId,
+            groupId: widget.group.id,
+            type: 'payment',
+            title: '🎉 C\'est votre tour !',
+            body:
+                'Félicitations ! Vous êtes le bénéficiaire du Tour $nextTurn '
+                'pour "${widget.group.name}". '
+                '${totalPayout.toStringAsFixed(0)} ${widget.group.currency} vous sont dus.',
+            dedupeKey: 'turn_advanced_${widget.group.id}_${nextBeneficiaryId}_$nextTurn',
+          );
+        }
 
-          // 2. Annonce du nouveau tour à tous les membres
-          final turnAlerts = activeMembers
-              .where((m) => m['user_id'] != nextBeneficiaryId)
-              .map((m) => {
-                    'user_id': m['user_id'],
-                    'group_id': widget.group.id,
-                    'type': 'system',
-                    'title': '🔄 Tour $nextTurn démarré !',
-                    'body':
-                        '$nextBeneficiaryName est le prochain bénéficiaire '
-                        'dans "${widget.group.name}". Pensez à cotiser !',
-                    'is_read': false,
-                  })
-              .toList();
-          if (turnAlerts.isNotEmpty) {
-            await Supabase.instance.client.from('alerts').insert(turnAlerts);
-          }
-        } catch (_) {}
+        // 2. Annonce du nouveau tour à tous les autres membres
+        for (final m in activeMembers) {
+          final uid = m['user_id'] as String?;
+          if (uid == null || uid == nextBeneficiaryId) continue;
+          await sendGroupAlert(
+            userId: uid,
+            groupId: widget.group.id,
+            type: 'system',
+            title: '🔄 Tour $nextTurn démarré !',
+            body:
+                '$nextBeneficiaryName est le prochain bénéficiaire '
+                'dans "${widget.group.name}". Pensez à cotiser !',
+            dedupeKey: 'turn_advanced_${widget.group.id}_${uid}_$nextTurn',
+          );
+        }
       }
 
       setState(() {
@@ -1850,27 +1862,22 @@ class _GroupDetailSheetState extends State<_GroupDetailSheet> {
           .delete()
           .eq('group_id', widget.group.id);
 
-      // 3. Notifier les membres du redémarrage
+      // 3. Notifier les membres du redémarrage via RPC sécurisée
       final activeMembers = _membersList.where((m) {
         final status = m['status'] as String? ?? 'confirmed';
         return status != 'left';
       }).toList();
 
-      final alerts = activeMembers.map((m) {
-        return {
-          'user_id': m['user_id'],
-          'group_id': widget.group.id,
-          'type': 'system',
-          'title': 'Nouveau cycle démarré ! 🚀',
-          'body': 'L\'organisateur a relancé un nouveau cycle pour "${widget.group.name}". Le Tour 1 est ouvert !',
-          'is_read': false,
-        };
-      }).toList();
-
-      if (alerts.isNotEmpty) {
-        try {
-          await Supabase.instance.client.from('alerts').insert(alerts);
-        } catch (_) {}
+      for (final m in activeMembers) {
+        final uid = m['user_id'] as String?;
+        if (uid == null) continue;
+        await sendGroupAlert(
+          userId: uid,
+          groupId: widget.group.id,
+          type: 'system',
+          title: 'Nouveau cycle démarré ! 🚀',
+          body: 'L\'organisateur a relancé un nouveau cycle pour "${widget.group.name}". Le Tour 1 est ouvert !',
+        );
       }
 
       setState(() {
@@ -2399,10 +2406,13 @@ https://apps.apple.com/app/id6795205027
                       final isCurrent = turnNumber == _currentTurn;
                       final isPassed = turnNumber < _currentTurn;
 
-                      // Trouver si un membre est assigné à ce tour
+                      // Trouver le membre assigné à ce tour précis via `turn_order`
                       Map<String, dynamic>? memberItem;
-                      if (index < _membersList.length) {
-                        memberItem = _membersList[index];
+                      for (final m in _membersList) {
+                        if ((m['turn_order'] as int?) == turnNumber) {
+                          memberItem = m;
+                          break;
+                        }
                       }
 
                       if (memberItem != null) {
